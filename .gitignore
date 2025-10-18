@@ -1,0 +1,18 @@
+./venv
+!.gitignore
+
+# Claude
+.claude/
+
+# OS and IDE
+.DS_Store
+.idea/
+.ipynb_checkpoints/
+.streamlit/
+
+# Environment
+.env
+.env.example
+
+# Cache
+__pycache__/
