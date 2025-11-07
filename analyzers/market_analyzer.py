@@ -13,20 +13,31 @@ except ImportError:
     mt5 = None
 from copy import deepcopy
 
-# ML Integration
+# ML Integration - Try Enhanced v2 first, fallback to v1
 try:
     sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+    from ml_system.core.ml_predictor_v2 import MLPredictorV2
     from ml_system.core.ml_predictor import MLPredictor
     ML_AVAILABLE = True
-except ImportError:
-    ML_AVAILABLE = False
-    class MLPredictor:
-        def __init__(self):
-            self.enabled = False
-        def is_enabled(self):
-            return False
-        def predict_signal(self, df, symbol):
-            return None
+    ML_V2_AVAILABLE = True
+except ImportError as e:
+    # Fallback to v1 only
+    try:
+        sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+        from ml_system.core.ml_predictor import MLPredictor
+        ML_AVAILABLE = True
+        ML_V2_AVAILABLE = False
+        print(f"[INFO] MLPredictorV2 not available: {e}")
+    except ImportError:
+        ML_AVAILABLE = False
+        ML_V2_AVAILABLE = False
+        class MLPredictor:
+            def __init__(self):
+                self.enabled = False
+            def is_enabled(self):
+                return False
+            def predict_signal(self, df, symbol):
+                return None
 
 class MarketAnalyzer:
     def __init__(self, news_api_key: str = None, te_key: str = None):
@@ -34,9 +45,34 @@ class MarketAnalyzer:
         self.te_key = te_key
         self.forex_factory_url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 
-        # Initialize ML Predictor
-        self.ml_predictor = MLPredictor()
-        print(f"[INFO] ML Predictor Status: {'ENABLED' if self.ml_predictor.is_enabled() else 'DISABLED'}")
+        # Initialize ML Predictors (v2 preferred, fallback to v1)
+        self.ml_predictor_v2 = None
+        self.ml_predictor_v1 = None
+        self.ml_version = "v1"
+
+        if ML_V2_AVAILABLE and ML_AVAILABLE:
+            try:
+                self.ml_predictor_v2 = MLPredictorV2()
+                if self.ml_predictor_v2.is_trained():
+                    self.ml_version = "v2"
+                    print(f"[INFO] Enhanced ML Predictor v2 Status: ENABLED")
+                else:
+                    print(f"[INFO] Enhanced ML Predictor v2 not trained, using v1 fallback")
+                    self.ml_predictor_v1 = MLPredictor()
+            except Exception as e:
+                print(f"[INFO] Error initializing MLPredictorV2: {e}")
+                self.ml_predictor_v1 = MLPredictor()
+        elif ML_AVAILABLE:
+            self.ml_predictor_v1 = MLPredictor()
+            print(f"[INFO] ML Predictor v1 Status: {'ENABLED' if self.ml_predictor_v1.is_enabled() else 'DISABLED'}")
+        else:
+            print(f"[INFO] ML Predictors: DISABLED")
+
+        # Set main predictor reference for compatibility
+        if self.ml_version == "v2":
+            self.ml_predictor = self.ml_predictor_v2
+        else:
+            self.ml_predictor = self.ml_predictor_v1
         
     def analyze_market(self, df: pd.DataFrame, symbol: str, config: dict = None) -> Dict:
         """Comprehensive market analysis dengan mode aggressive"""
@@ -663,7 +699,7 @@ class MarketAnalyzer:
             'breakout': 0.15,
             'support_resistance': 0.10,
             'scalping': 0.10,
-            'ml': 0.20,  # New ML weight
+            'ml': 0.30,  # Enhanced ML weight (increased from 20% to 30%)
             'stock_strategy': 0.25,
             'news': 0.1
         }
@@ -719,25 +755,52 @@ class MarketAnalyzer:
             strength -= weights.get('scalping', 0)
             reasons.append(f"❌ Scalping signals")
 
-        # ML: 20%
+        # ML: 30% (Enhanced weight)
         ml = analysis.get('ml', {})
         if ml.get('available', False):
             ml_confidence = ml.get('confidence', 0)
             ml_signal = ml.get('signal', 'WAIT')
+            ml_version = ml.get('version', 'v1')
+
+            # Enhanced weighting for v2 based on model confidence statistics
+            if ml_version == 'v2' and 'model_confidence' in ml:
+                model_conf = ml['model_confidence']
+                # Use min confidence as safety factor for ensemble
+                confidence_factor = model_conf.get('min', ml_confidence)
+            else:
+                confidence_factor = ml_confidence
 
             # Apply ML signal with confidence weighting
             if ml_signal == 'BUY':
-                ml_weight = weights.get('ml', 0) * ml_confidence
+                ml_weight = weights.get('ml', 0) * confidence_factor
                 strength += ml_weight
-                reasons.append(f"[ML] BUY ({ml_confidence:.3f} confidence)")
+
+                # Enhanced display for v2
+                if ml_version == 'v2':
+                    features_used = ml.get('features_used', 0)
+                    reasons.append(f"[ML v2] BUY ({ml_confidence:.3f} conf, {features_used} features)")
+                else:
+                    reasons.append(f"[ML v1] BUY ({ml_confidence:.3f} confidence)")
+
             elif ml_signal == 'SELL':
-                ml_weight = weights.get('ml', 0) * ml_confidence
+                ml_weight = weights.get('ml', 0) * confidence_factor
                 strength -= ml_weight
-                reasons.append(f"[ML] SELL ({ml_confidence:.3f} confidence)")
+
+                # Enhanced display for v2
+                if ml_version == 'v2':
+                    features_used = ml.get('features_used', 0)
+                    reasons.append(f"[ML v2] SELL ({ml_confidence:.3f} conf, {features_used} features)")
+                else:
+                    reasons.append(f"[ML v1] SELL ({ml_confidence:.3f} confidence)")
             else:
-                reasons.append(f"[ML] WAIT ({ml_confidence:.3f} confidence)")
+                if ml_version == 'v2':
+                    features_used = ml.get('features_used', 0)
+                    reasons.append(f"[ML v2] WAIT ({ml_confidence:.3f} conf, {features_used} features)")
+                else:
+                    reasons.append(f"[ML v1] WAIT ({ml_confidence:.3f} confidence)")
         else:
-            reasons.append(f"[ML] {ml.get('reason', 'Unavailable')}")
+            ml_version = ml.get('version', 'v1')
+            reasons.append(f"[ML {ml_version}] {ml.get('reason', 'Unavailable')}")
 
         instrument_type = config.get('current', {}).get('instrument_type', '').lower()
         stock_cfg = config.get('current', {}).get('stock_strategy', {})
@@ -843,38 +906,100 @@ class MarketAnalyzer:
     # ============== ML INTEGRATION METHODS ==============
 
     def _analyze_with_ml(self, df: pd.DataFrame, symbol: str) -> Dict:
-        """Analyze using ML predictor"""
-        if not self.ml_predictor.is_enabled():
+        """Analyze using ML predictor (v2 enhanced or v1 fallback)"""
+
+        # Check which version to use
+        if self.ml_version == "v2" and self.ml_predictor_v2 and self.ml_predictor_v2.is_trained():
+            return self._analyze_with_ml_v2(df, symbol)
+        elif self.ml_predictor_v1 and self.ml_predictor_v1.is_enabled():
+            return self._analyze_with_ml_v1(df, symbol)
+        else:
             return {
                 'signal': 'WAIT',
                 'confidence': 0.0,
                 'available': False,
-                'reason': 'ML model not available'
+                'reason': 'ML model not available',
+                'version': self.ml_version
             }
 
+    def _analyze_with_ml_v2(self, df: pd.DataFrame, symbol: str) -> Dict:
+        """Analyze using Enhanced ML Predictor v2"""
         try:
-            ml_prediction = self.ml_predictor.predict_signal(df, symbol)
+            ml_prediction = self.ml_predictor_v2.predict_signal(df, symbol)
 
             if ml_prediction and ml_prediction.get('success', False):
-                return {
+                # Enhanced v2 prediction
+                result = {
                     'signal': ml_prediction['signal'],
                     'confidence': ml_prediction['confidence'],
                     'available': True,
-                    'reason': f'ML prediction with {ml_prediction["confidence"]:.3f} confidence',
+                    'reason': f'Enhanced ML v2 prediction with {ml_prediction["confidence"]:.3f} confidence',
                     'current_price': ml_prediction.get('current_price', 0),
-                    'probabilities': ml_prediction.get('probabilities', {})
+                    'version': 'v2',
+                    'features_used': ml_prediction.get('features_used', 0),
+                    'model_confidence': ml_prediction.get('model_confidence', {}),
+                    'feature_importance': ml_prediction.get('feature_importance', {})
                 }
+
+                # Add individual model predictions for v2
+                if 'individual_predictions' in ml_prediction:
+                    result['individual_predictions'] = ml_prediction['individual_predictions']
+                    result['model_weights'] = ml_prediction.get('model_weights', {})
+
+                    # Build detailed reason string
+                    individual_signals = []
+                    for model_type, pred in ml_prediction['individual_predictions'].items():
+                        weight = ml_prediction.get('model_weights', {}).get(model_type, 0)
+                        individual_signals.append(f"{model_type.upper()}: {pred['signal']} ({pred['confidence']:.3f}, w:{weight:.2f})")
+
+                    result['reason'] = f"Enhanced ML v2: {ml_prediction['signal']} ({ml_prediction['confidence']:.3f}) | {' | '.join(individual_signals)}"
+
+                return result
             else:
                 return {
                     'signal': 'WAIT',
                     'confidence': 0.0,
                     'available': False,
-                    'reason': 'ML prediction failed'
+                    'reason': ml_prediction.get('error', 'Enhanced ML v2 prediction failed'),
+                    'version': 'v2'
                 }
         except Exception as e:
             return {
                 'signal': 'WAIT',
                 'confidence': 0.0,
                 'available': False,
-                'reason': f'ML error: {str(e)}'
+                'reason': f'Enhanced ML v2 error: {str(e)}',
+                'version': 'v2'
+            }
+
+    def _analyze_with_ml_v1(self, df: pd.DataFrame, symbol: str) -> Dict:
+        """Analyze using original ML Predictor v1"""
+        try:
+            ml_prediction = self.ml_predictor_v1.predict_signal(df, symbol)
+
+            if ml_prediction and ml_prediction.get('success', False):
+                return {
+                    'signal': ml_prediction['signal'],
+                    'confidence': ml_prediction['confidence'],
+                    'available': True,
+                    'reason': f'ML v1 prediction with {ml_prediction["confidence"]:.3f} confidence',
+                    'current_price': ml_prediction.get('current_price', 0),
+                    'probabilities': ml_prediction.get('probabilities', {}),
+                    'version': 'v1'
+                }
+            else:
+                return {
+                    'signal': 'WAIT',
+                    'confidence': 0.0,
+                    'available': False,
+                    'reason': 'ML v1 prediction failed',
+                    'version': 'v1'
+                }
+        except Exception as e:
+            return {
+                'signal': 'WAIT',
+                'confidence': 0.0,
+                'available': False,
+                'reason': f'ML v1 error: {str(e)}',
+                'version': 'v1'
             }
