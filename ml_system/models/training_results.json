@@ -1,0 +1,12 @@
+[
+  {
+    "symbol": "BBCA.JK",
+    "validation_accuracy": 0.75,
+    "training_samples": 80
+  },
+  {
+    "symbol": "TLKM.JK",
+    "validation_accuracy": 0.72,
+    "training_samples": 78
+  }
+]
